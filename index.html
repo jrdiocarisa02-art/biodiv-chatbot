@@ -1,0 +1,184 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Biodiversity Risk Chatbot (Free Demo)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body{font-family: Arial, sans-serif; max-width:980px; margin:10px auto; padding:8px;}
+    #wrapper{display:grid; grid-template-columns: 1fr 360px; gap:12px;}
+    .panel{border:1px solid #ddd; border-radius:8px; padding:10px; background:#fff;}
+    #chat{height:520px; overflow:auto; padding:8px; background:#fafafa;}
+    .msg{margin:10px 0; padding:8px; border-radius:8px; max-width:85%;}
+    .user{background:#dff0fb; margin-left:auto; text-align:right;}
+    .bot{background:#f0f0f0;}
+    #inputRow{display:flex; gap:8px; margin-top:10px;}
+    input[type=text]{flex:1; padding:8px;}
+    button{padding:8px 10px;}
+    #map{height:520px;}
+    .badge{display:inline-block;padding:4px 8px;border-radius:6px;font-weight:700;}
+  </style>
+</head>
+<body>
+  <h2>Biodiversity Risk Chatbot — Barangay Demo (Free)</h2>
+  <div id="wrapper">
+    <div class="panel">
+      <div id="chat"></div>
+      <div id="inputRow">
+        <input id="text" placeholder="Type barangay name (e.g., Irawan)"/>
+        <button id="ask">Ask</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h4>Map (Barangay location)</h4>
+      <div id="map"></div>
+      <div style="margin-top:8px;">
+        <button id="listBtn">List barangays</button>
+        <select id="barangaySelect" style="width:100%;margin-top:8px;"><option value="">-- select barangay --</option></select>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const APPS_SCRIPT_URL = "1TTBtE8Qi7AkM3KUZk2aqQC6LEugGTK93QZJk4PX6kJM"; // replace
+
+    const CHAT = document.getElementById('chat');
+    const TEXT = document.getElementById('text');
+    const ASK = document.getElementById('ask');
+    const listBtn = document.getElementById('listBtn');
+    const sel = document.getElementById('barangaySelect');
+
+    function appendMsg(html, cls='bot'){
+      const div = document.createElement('div');
+      div.className = 'msg '+cls;
+      div.innerHTML = html;
+      CHAT.appendChild(div);
+      CHAT.scrollTop = CHAT.scrollHeight;
+    }
+
+    appendMsg('<i>Type a barangay name and press Ask. Use the map panel to view points.</i>');
+
+    ASK.addEventListener('click', ()=> sendQuery(TEXT.value.trim()));
+    TEXT.addEventListener('keydown', (e)=> { if(e.key === 'Enter') sendQuery(TEXT.value.trim()); });
+
+    function sendQuery(q){
+      if(!q) return;
+      appendMsg(`<b>You</b>: ${escapeHtml(q)}`, 'user');
+      TEXT.value = '';
+      appendMsg('<i>Contacting server…</i>', 'bot');
+
+      fetch(1TTBtE8Qi7AkM3KUZk2aqQC6LEugGTK93QZJk4PX6kJM, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({barangay: q})
+      }).then(r => r.json()).then(data => {
+        // remove thinking
+        const last = CHAT.querySelector('.msg.bot:last-child');
+        if(last && last.textContent.includes('Contacting')) last.remove();
+
+        if(data.error){
+          appendMsg(`<b>Bot</b>: <span style="color:red">${escapeHtml(data.error)}</span>`, 'bot');
+          if(data.suggestions) appendMsg('Did you mean: '+escapeHtml(data.suggestions.join(', ')), 'bot');
+          return;
+        }
+
+        const html = `<div><div><span class="badge">${escapeHtml(data.category)}</span> Risk Score: <b>${escapeHtml(String(data.score))}</b></div>
+<pre style="white-space:pre-wrap;margin-top:8px;">${escapeHtml(data.message)}</pre></div>`;
+        appendMsg(`<b>Bot</b>: ${html}`, 'bot');
+
+        // show on map if lat/lon available in sheet? We'll request list to get coords
+        // optional: do nothing here; user can select from dropdown
+      }).catch(err=>{
+        const last = CHAT.querySelector('.msg.bot:last-child');
+        if(last && last.textContent.includes('Contacting')) last.remove();
+        appendMsg('<b>Bot</b>: Error contacting server', 'bot');
+        console.error(err);
+      });
+    }
+
+    function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    // Map setup
+    const map = L.map('map').setView([9.742, 118.73], 11); // center Puerto Princesa roughly
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+    let markers = {};
+
+    // List barangays (GET ?action=list)
+    listBtn.addEventListener('click', ()=> {
+      fetch(1TTBtE8Qi7AkM3KUZk2aqQC6LEugGTK93QZJk4PX6kJM + '?action=list').then(r=> r.json()).then(data => {
+        sel.innerHTML = '<option value="">-- select barangay --</option>';
+        if(data && data.barangays){
+          data.barangays.forEach(b=>{
+            const opt = document.createElement('option');
+            opt.value = b;
+            opt.textContent = b;
+            sel.appendChild(opt);
+          });
+          alert('Barangay list loaded.');
+        } else {
+          alert('No barangays found.');
+        }
+      }).catch(err=>{ alert('Error listing barangays'); console.error(err); });
+    });
+
+    // When user selects a barangay, query server and, if lat/lon exists, add marker & zoom
+    sel.addEventListener('change', ()=> {
+      const b = sel.value;
+      if(!b) return;
+      fetch(1TTBtE8Qi7AkM3KUZk2aqQC6LEugGTK93QZJk4PX6kJM, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({barangay: b})
+      }).then(r=> r.json()).then(data=>{
+        if(data.error){ alert('Not found'); return; }
+        appendMsg(`<b>Bot</b>: ${escapeHtml(data.message)}`, 'bot');
+        // Try to fetch lat/lon from sheet via a small GET trick (we didn't include coords in response),
+        // but Apps Script response currently doesn't include coords. To show coordinates, update Apps Script to include Lat,Lon in response.
+        // For a simple approach, we'll request the full sheet list and build a small map dataset client-side:
+        loadCoordsAndShow(b);
+      });
+    });
+
+    // Fetch sheet rows to get lat/lon (small helper)
+    function loadCoordsAndShow(barangayName){
+      // We'll call the WebApp with ?action=list and then individually post to fetch the row including coordinates.
+      // Simpler: call POST again and modify Apps Script to include Lat & Lon in its response if present.
+      fetch(1TTBtE8Qi7AkM3KUZk2aqQC6LEugGTK93QZJk4PX6kJM, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({barangay: barangayName})
+      }).then(r=> r.json()).then(data=>{
+        // Apps Script currently doesn't return lat/lon; if your sheet has Lat and Lon columns, update the script to include them.
+        // We'll try to show marker if data.rowLat and data.rowLon exist:
+        const lat = data.breakdown && data.breakdown.lat ? data.breakdown.lat : null;
+        const lon = data.breakdown && data.breakdown.lon ? data.breakdown.lon : null;
+        // fallback: do nothing. If you want coords to appear, re-deploy Apps Script to include Lat,Lon in JSON.
+        if(data.barangay && data.barangayLat && data.barangayLon){
+          // hypothetical fields
+          addMarker(data.barangay, data.barangayLat, data.barangayLon, data.category);
+        } else {
+          // no coords included — inform user to update script to include Lat/Lon
+          console.log('No coords in response. To show map marker, modify Apps Script to return Lat & Lon fields.');
+        }
+      }).catch(console.error);
+    }
+
+    function addMarker(name, lat, lon, category){
+      if(!lat || !lon) return;
+      const key = name;
+      if(markers[key]) map.removeLayer(markers[key]);
+      const color = category === 'High' ? 'red' : (category === 'Moderate' ? 'orange' : 'green');
+      const m = L.circleMarker([lat, lon], {radius:8, color:color}).addTo(map).bindPopup(`<b>${escapeHtml(name)}</b><br>${escapeHtml(category)}`);
+      markers[key] = m;
+      map.setView([lat, lon], 14);
+      m.openPopup();
+    }
+
+  </script>
+</body>
+</html>
